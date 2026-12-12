@@ -2,8 +2,11 @@ package tracker
 
 import (
 	"bytes"
+	"container/list"
+	"fmt"
 	"net/netip"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -56,6 +59,11 @@ type Tracker struct {
 	maxSources int
 	seqs       []seqState
 	sources    map[netip.Addr]*sourceState
+	// sourceList orders sources least- to most-recently seen (LRU eviction).
+	sourceList *list.List
+	// validCache is buildValid output for validCacheKey (per step-window).
+	validCache    map[validKey][]validEntry
+	validCacheKey string
 	// used[credKey] = last accepted step
 	used map[string]uint64
 	// holdoffUntil[credKey] = refuse steps <= this after restart
@@ -68,19 +76,34 @@ type seqState struct {
 }
 
 type sourceState struct {
-	lastPort     uint16
-	lastProto    capture.Protocol
-	lastPayload  []byte
-	lastSeen     time.Time
-	knocks       []knockObs
-	activeSeq    string // sequence name being progressed, empty if none
+	addr           netip.Addr
+	elem           *list.Element
+	lastPort       uint16
+	lastProto      capture.Protocol
+	lastPayload    []byte // capped at knock.PayloadTagLen; see lastPayloadLen
+	lastPayloadLen int
+	lastSeen       time.Time
+	knocks         []knockObs
+	activeSeq      string // sequence name being progressed, empty if none
 }
 
 type knockObs struct {
 	Port     uint16
 	Protocol capture.Protocol
-	Payload  []byte
-	At       time.Time
+	// Payload is capped at knock.PayloadTagLen bytes; PayloadLen is the
+	// original length so signed matching still requires an exact-length tag.
+	Payload    []byte
+	PayloadLen int
+	At         time.Time
+}
+
+// capPayload retains only the bytes needed for signed-tag matching/dedup.
+func capPayload(p []byte) ([]byte, int) {
+	n := len(p)
+	if n > knock.PayloadTagLen {
+		p = p[:knock.PayloadTagLen]
+	}
+	return append([]byte(nil), p...), n
 }
 
 type validKey struct {
@@ -109,6 +132,7 @@ func New(cfg *config.Loaded, clock Clock) *Tracker {
 		clock:        clock,
 		maxSources:   defaultMaxSources,
 		sources:      make(map[netip.Addr]*sourceState),
+		sourceList:   list.New(),
 		used:         make(map[string]uint64),
 		holdoffUntil: make(map[string]uint64),
 		startedAt:    clock.Now(),
@@ -125,6 +149,8 @@ func (t *Tracker) ReplaceConfig(cfg *config.Loaded) {
 	for _, s := range cfg.Sequences {
 		t.seqs = append(t.seqs, seqState{cfg: s})
 	}
+	t.validCache = nil
+	t.validCacheKey = ""
 	// Restart hold-off: refuse steps that could have been accepted before start.
 	// Set PORTKNOCKD_DISABLE_HOLDOFF=1 for integration tests only.
 	if disableHoldoff() {
@@ -150,43 +176,49 @@ func (t *Tracker) Handle(pkt capture.Packet) (*Match, []Event) {
 	now := t.clock.Now()
 	var events []Event
 
+	t.pruneIdle(now)
+
 	src := t.sources[pkt.Src]
 	if src == nil {
 		if len(t.sources) >= t.maxSources {
-			// Evict oldest.
-			var oldest netip.Addr
-			var oldestTime time.Time
-			first := true
-			for addr, st := range t.sources {
-				if first || st.lastSeen.Before(oldestTime) {
-					oldest, oldestTime, first = addr, st.lastSeen, false
-				}
+			// Evict least-recently seen (front of the LRU list).
+			if front := t.sourceList.Front(); front != nil {
+				oldest := front.Value.(*sourceState)
+				delete(t.sources, oldest.addr)
+				t.sourceList.Remove(front)
 			}
-			delete(t.sources, oldest)
 		}
-		src = &sourceState{}
+		src = &sourceState{addr: pkt.Src}
+		src.elem = t.sourceList.PushBack(src)
 		t.sources[pkt.Src] = src
+	} else {
+		t.sourceList.MoveToBack(src.elem)
 	}
+
+	payload, payloadLen := capPayload(pkt.Payload)
 
 	// Ignore identical consecutive packets (retransmits / bridging duplicates).
 	if src.lastSeen.Add(2*time.Second).After(now) &&
 		src.lastPort == pkt.DstPort &&
 		src.lastProto == pkt.Protocol &&
-		bytes.Equal(src.lastPayload, pkt.Payload) {
+		src.lastPayloadLen == payloadLen &&
+		bytes.Equal(src.lastPayload, payload) {
 		return nil, nil
 	}
 
 	// Strict contiguity: any watched packet that doesn't continue a sequence resets.
 	src.lastPort = pkt.DstPort
 	src.lastProto = pkt.Protocol
-	src.lastPayload = append([]byte(nil), pkt.Payload...)
+	src.lastPayload = payload
+	src.lastPayloadLen = payloadLen
 	src.lastSeen = now
 
 	src.knocks = append(src.knocks, knockObs{
-		Port:     pkt.DstPort,
-		Protocol: pkt.Protocol,
-		Payload:  append([]byte(nil), pkt.Payload...),
-		At:       now,
+		Port:       pkt.DstPort,
+		Protocol:   pkt.Protocol,
+		Payload:    payload,
+		PayloadLen: payloadLen,
+		At:         now,
 	})
 	// Bound knock history.
 	const maxHist = 32
@@ -194,6 +226,11 @@ func (t *Tracker) Handle(pkt capture.Packet) (*Match, []Event) {
 		src.knocks = src.knocks[len(src.knocks)-maxHist:]
 	}
 
+	// Deriving valid sequences costs HMACs per credential; only do it
+	// when this source's recent knocks could actually complete one.
+	if !t.anyWindowPossible(src, now) {
+		return nil, events
+	}
 	valid := t.buildValid(now)
 
 	// Try to match the longest suffix of knocks against any valid sequence.
@@ -211,14 +248,14 @@ func (t *Tracker) Handle(pkt capture.Packet) (*Match, []Event) {
 		proto := capture.Protocol(s.cfg.Params.Protocol)
 		okProto := true
 		ports := make([]uint16, length)
-		payloads := make([][]byte, length)
+		payloads := make([]knockObs, length)
 		for i, k := range window {
 			if k.Protocol != proto {
 				okProto = false
 				break
 			}
 			ports[i] = k.Port
-			payloads[i] = k.Payload
+			payloads[i] = k
 		}
 		if !okProto {
 			continue
@@ -281,6 +318,18 @@ func (t *Tracker) Handle(pkt capture.Packet) (*Match, []Event) {
 }
 
 func (t *Tracker) buildValid(now time.Time) map[validKey][]validEntry {
+	// Valid sequences only change when a sequence's time step rolls.
+	// Cache per step-window instead of re-deriving HMACs on every packet.
+	var key strings.Builder
+	for _, s := range t.seqs {
+		for _, c := range s.cfg.Credentials {
+			fmt.Fprintf(&key, "%s/%s@%d;", s.cfg.Name, c.Name, knock.Step(now, s.cfg.Params.Period))
+		}
+	}
+	if t.validCache != nil && t.validCacheKey == key.String() {
+		return t.validCache
+	}
+
 	out := make(map[validKey][]validEntry)
 	for _, s := range t.seqs {
 		proto := capture.Protocol(s.cfg.Params.Protocol)
@@ -311,6 +360,8 @@ func (t *Tracker) buildValid(now time.Time) map[validKey][]validEntry {
 			}
 		}
 	}
+	t.validCache = out
+	t.validCacheKey = key.String()
 	return out
 }
 
@@ -323,16 +374,65 @@ func packPorts(ports []uint16) string {
 	return string(b)
 }
 
-func payloadsMatch(got, want [][]byte) bool {
+func payloadsMatch(got []knockObs, want [][]byte) bool {
 	if len(got) != len(want) {
 		return false
 	}
 	for i := range got {
-		if !bytes.Equal(got[i], want[i]) {
+		// Stored payloads are capped; require the original length to
+		// match too so trailing junk after a valid tag cannot pass.
+		if got[i].PayloadLen != len(want[i]) || !bytes.Equal(got[i].Payload, want[i]) {
 			return false
 		}
 	}
 	return true
+}
+
+// anyWindowPossible reports whether src's recent knocks could complete
+// any configured sequence (enough knocks, in timeout, right protocol).
+func (t *Tracker) anyWindowPossible(src *sourceState, now time.Time) bool {
+	for _, s := range t.seqs {
+		length := s.cfg.Params.Length
+		if length <= 0 || len(src.knocks) < length {
+			continue
+		}
+		window := src.knocks[len(src.knocks)-length:]
+		if now.Sub(window[0].At) > s.cfg.SequenceTimeout {
+			continue
+		}
+		proto := capture.Protocol(s.cfg.Params.Protocol)
+		ok := true
+		for _, k := range window {
+			if k.Protocol != proto {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			return true
+		}
+	}
+	return false
+}
+
+// pruneIdle drops sources idle longer than the longest sequence timeout.
+// Front of the LRU list is oldest, so this is amortized O(1).
+func (t *Tracker) pruneIdle(now time.Time) {
+	idle := 10 * time.Second
+	for _, s := range t.seqs {
+		if s.cfg.SequenceTimeout > idle {
+			idle = s.cfg.SequenceTimeout
+		}
+	}
+	for t.sourceList.Len() > 0 {
+		front := t.sourceList.Front()
+		oldest := front.Value.(*sourceState)
+		if now.Sub(oldest.lastSeen) <= idle {
+			return
+		}
+		delete(t.sources, oldest.addr)
+		t.sourceList.Remove(front)
+	}
 }
 
 func sourceAllowed(addr netip.Addr, allow, deny []netip.Prefix) bool {

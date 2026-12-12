@@ -139,6 +139,25 @@ func TestParamsValidate(t *testing.T) {
 	}
 }
 
+func TestParamsValidateBounds(t *testing.T) {
+	p := DefaultParams()
+	for name, mutate := range map[string]func(*Params){
+		"sub-second period": func(p *Params) { p.Period = 500_000_000 },
+		"skew too large":    func(p *Params) { p.Skew = MaxSkew + 1 },
+		"length too small":  func(p *Params) { p.Length = MinLength - 1 },
+		"span too small":    func(p *Params) { p.PortMin, p.PortMax = 1024, 1100 },
+	} {
+		bad := p
+		mutate(&bad)
+		if err := bad.Validate(); err == nil {
+			t.Errorf("%s: expected validate error", name)
+		}
+	}
+	// Step must never panic, even called directly with a bad period.
+	_ = Step(time.Unix(1_700_000_000, 0), 500_000_000)
+	_ = Step(time.Unix(1_700_000_000, 0), 0)
+}
+
 func TestSecretRoundTrip(t *testing.T) {
 	raw, err := GenerateSecret()
 	if err != nil {

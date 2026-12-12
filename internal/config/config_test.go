@@ -74,6 +74,48 @@ set_v4 = "knock4"
 	}
 }
 
+func TestLoadStrictAndNumericBounds(t *testing.T) {
+	dir := t.TempDir()
+	secret := knock.EncodeSecret(mustSecret(t))
+	secPath := filepath.Join(dir, "secret")
+	_ = os.WriteFile(secPath, []byte(secret), 0o600)
+
+	write := func(name, extra string) string {
+		p := filepath.Join(dir, name)
+		content := `
+[firewall]
+backend = "exec"
+[firewall.exec]
+open = ["/bin/true"]
+
+[[sequence]]
+name = "ssh"
+set_v4 = "knock4"
+` + extra + `
+  [[sequence.credential]]
+  name = "laptop"
+  secret_file = "` + secPath + `"
+`
+		_ = os.WriteFile(p, []byte(content), 0o644)
+		return p
+	}
+
+	cases := map[string]string{
+		"unknown key (typo)":    "allow_froms = []\n",
+		"allow_ttl zero":        "allow_ttl = \"0s\"\n",
+		"allow_ttl negative":    "allow_ttl = \"-5s\"\n",
+		"sequence_timeout zero": "sequence_timeout = \"0s\"\n",
+		"period sub-second":     "period = \"500ms\"\n",
+		"skew too large":        "skew = 99\n",
+		"length too small":      "length = 1\n",
+	}
+	for name, extra := range cases {
+		if _, err := Load(write("bad.toml", extra)); err == nil {
+			t.Errorf("%s: expected load error", name)
+		}
+	}
+}
+
 func mustSecret(t *testing.T) []byte {
 	t.Helper()
 	raw, err := knock.GenerateSecret()

@@ -45,6 +45,10 @@ func ParseIPv4(b []byte) (Packet, error) {
 	return parseL4(src, proto, b[ihl:])
 }
 
+// MaxUDPPayload bounds a knock candidate payload. Signed tags are
+// PayloadTagLen (16) bytes; anything far larger is not a knock.
+const MaxUDPPayload = 1024
+
 // ParseIPv6 parses an IPv6 packet starting at the IP header.
 func ParseIPv6(b []byte) (Packet, error) {
 	if len(b) < 40 {
@@ -56,23 +60,39 @@ func ParseIPv6(b []byte) (Packet, error) {
 		return Packet{}, errSkip
 	}
 	off := 40
-	// Skip a small number of extension headers.
+	// Skip a small number of extension headers. All header bytes are
+	// attacker-controlled, so every advance must stay inside b.
 	for i := 0; i < 8; i++ {
 		switch next {
 		case 6, 17: // TCP, UDP
-			return parseL4(src, next, b[off:])
-		case 0, 43, 44, 60: // hop-by-hop, routing, fragment, dest opts
-			if len(b) < off+2 {
+			if off < 40 || off > len(b) {
 				return Packet{}, errTooShort
 			}
-			hdrLen := int(b[off+1])*8 + 8
+			return parseL4(src, next, b[off:])
+		case 0, 43, 44, 60: // hop-by-hop, routing, fragment, dest opts
+			if off < 40 || off+2 > len(b) {
+				return Packet{}, errTooShort
+			}
+			var hdrLen int
+			if next == 44 {
+				// Fragment header is always 8 bytes; byte 1 is reserved.
+				hdrLen = 8
+			} else {
+				hdrLen = int(b[off+1])*8 + 8
+			}
+			if hdrLen < 8 || off+hdrLen > len(b) {
+				return Packet{}, errTooShort
+			}
 			next = b[off]
 			off += hdrLen
 		case 51: // AH
-			if len(b) < off+2 {
+			if off < 40 || off+2 > len(b) {
 				return Packet{}, errTooShort
 			}
 			hdrLen := int(b[off+1])*4 + 8
+			if hdrLen < 8 || off+hdrLen > len(b) {
+				return Packet{}, errTooShort
+			}
 			next = b[off]
 			off += hdrLen
 		default:
@@ -89,7 +109,19 @@ func parseL4(src netip.Addr, proto byte, b []byte) (Packet, error) {
 			return Packet{}, errTooShort
 		}
 		dst := binary.BigEndian.Uint16(b[2:4])
-		payload := append([]byte(nil), b[8:]...)
+		// UDP length is authoritative; ignore link-layer padding beyond it.
+		udpLen := int(binary.BigEndian.Uint16(b[4:6]))
+		if udpLen < 8 {
+			return Packet{}, errTooShort
+		}
+		if udpLen > len(b) {
+			return Packet{}, errTooShort
+		}
+		payloadLen := udpLen - 8
+		if payloadLen > MaxUDPPayload {
+			return Packet{}, errSkip
+		}
+		payload := append([]byte(nil), b[8:udpLen]...)
 		return Packet{Src: src, DstPort: dst, Protocol: ProtocolUDP, Payload: payload}, nil
 	case 6: // TCP
 		if len(b) < 20 {

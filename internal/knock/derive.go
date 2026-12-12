@@ -49,14 +49,14 @@ const (
 
 // Params are the non-secret inputs shared by client and daemon for a sequence.
 type Params struct {
-	Period        time.Duration
-	Skew          int
-	Length        int
-	PortMin       uint16
-	PortMax       uint16
-	ExcludePorts  []uint16
-	Protocol      Protocol
-	Payload       PayloadMode
+	Period       time.Duration
+	Skew         int
+	Length       int
+	PortMin      uint16
+	PortMax      uint16
+	ExcludePorts []uint16
+	Protocol     Protocol
+	Payload      PayloadMode
 }
 
 // DefaultParams returns the recommended defaults.
@@ -72,16 +72,28 @@ func DefaultParams() Params {
 	}
 }
 
+const (
+	// MinPeriod / MaxPeriod bound the TOTP step duration. Sub-second
+	// periods previously made Step divide by zero.
+	MinPeriod = time.Second
+	MaxPeriod = time.Hour
+	// MaxSkew bounds the acceptance window (and DeriveWindow cost).
+	MaxSkew = 5
+	// MinLength / MinPortSpan enforce a minimum sequence entropy.
+	MinLength   = 3
+	MinPortSpan = 1000
+)
+
 // Validate checks Params for consistency.
 func (p Params) Validate() error {
-	if p.Period <= 0 {
-		return errors.New("period must be positive")
+	if p.Period < MinPeriod || p.Period > MaxPeriod {
+		return fmt.Errorf("period must be between %s and %s", MinPeriod, MaxPeriod)
 	}
-	if p.Skew < 0 {
-		return errors.New("skew must be non-negative")
+	if p.Skew < 0 || p.Skew > MaxSkew {
+		return fmt.Errorf("skew must be between 0 and %d", MaxSkew)
 	}
-	if p.Length < 1 || p.Length > 16 {
-		return errors.New("length must be between 1 and 16")
+	if p.Length < MinLength || p.Length > 16 {
+		return fmt.Errorf("length must be between %d and 16", MinLength)
 	}
 	if p.PortMin == 0 || p.PortMax == 0 || p.PortMin > p.PortMax {
 		return errors.New("invalid port range")
@@ -104,8 +116,8 @@ func (p Params) Validate() error {
 		excluded[port] = struct{}{}
 	}
 	available := span - len(excluded)
-	if available < 2 {
-		return errors.New("port range must leave at least two usable ports")
+	if available < MinPortSpan {
+		return fmt.Errorf("port range must leave at least %d usable ports", MinPortSpan)
 	}
 	return nil
 }
@@ -146,11 +158,28 @@ func GenerateSecret() ([]byte, error) {
 
 // Step returns the TOTP time step for t given period.
 func Step(t time.Time, period time.Duration) uint64 {
+	if period <= 0 {
+		return 0
+	}
+	if period < time.Second {
+		// Defense in depth: Validate rejects sub-second periods, but
+		// never divide by zero if Step is called with one directly.
+		if t.UnixNano() < 0 {
+			return 0
+		}
+		return uint64(t.UnixNano() / period.Nanoseconds())
+	}
+	if t.Unix() < 0 {
+		return 0
+	}
 	return uint64(t.Unix()) / uint64(period.Seconds())
 }
 
 // Remaining returns how much of the current period remains at t.
 func Remaining(t time.Time, period time.Duration) time.Duration {
+	if period <= 0 {
+		return 0
+	}
 	secs := period.Seconds()
 	elapsed := float64(t.Unix()) - float64(Step(t, period))*secs
 	return time.Duration((secs - elapsed) * float64(time.Second))

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"fmt"
 	"net/netip"
 	"os"
@@ -10,6 +11,13 @@ import (
 
 	"github.com/davidgroves/portknockd/internal/knock"
 	"github.com/pelletier/go-toml/v2"
+)
+
+const (
+	// MaxSequenceTimeout bounds how long a partial knock stays viable.
+	MaxSequenceTimeout = 5 * time.Minute
+	// MaxAllowTTL bounds how long a knock grants firewall access.
+	MaxAllowTTL = 24 * time.Hour
 )
 
 // File is the top-level daemon configuration.
@@ -119,7 +127,11 @@ func Load(path string) (*Loaded, error) {
 		return nil, err
 	}
 	var f File
-	if err := toml.Unmarshal(raw, &f); err != nil {
+	// Strict: unknown keys (e.g. typos in security controls like
+	// allow_from / payload) must fail loudly, not silently default.
+	dec := toml.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&f); err != nil {
 		return nil, fmt.Errorf("parse config: %w", err)
 	}
 	return Validate(f)
@@ -232,6 +244,9 @@ func Validate(f File) (*Loaded, error) {
 			}
 			seqTimeout = d
 		}
+		if seqTimeout <= 0 || seqTimeout > MaxSequenceTimeout {
+			return nil, fmt.Errorf("sequence %q: sequence_timeout must be > 0 and <= %s", s.Name, MaxSequenceTimeout)
+		}
 		ls.SequenceTimeout = seqTimeout
 
 		allowTTL := 60 * time.Second
@@ -241,6 +256,11 @@ func Validate(f File) (*Loaded, error) {
 				return nil, fmt.Errorf("sequence %q: allow_ttl: %w", s.Name, err)
 			}
 			allowTTL = d
+		}
+		// allow_ttl <= 0 is dangerous: nftables elements with no timeout
+		// never expire on the recommended backend (permanent allow).
+		if allowTTL <= 0 || allowTTL > MaxAllowTTL {
+			return nil, fmt.Errorf("sequence %q: allow_ttl must be > 0 and <= %s", s.Name, MaxAllowTTL)
 		}
 		ls.AllowTTL = allowTTL
 

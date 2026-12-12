@@ -171,13 +171,24 @@ func (c *Capture) Run(ctx context.Context, handler func(Packet)) error {
 			}
 		}
 
-		pkt, err := c.parseByProto(sll.Protocol, buf[:n])
-		if err != nil {
-			continue
-		}
-		pkt.IfIndex = sll.Ifindex
-		handler(pkt)
+		c.dispatch(sll.Protocol, buf[:n], sll.Ifindex, handler)
 	}
+}
+
+// dispatch parses and handles one packet, recovering from any parser
+// panic so a malformed packet can never kill the daemon.
+func (c *Capture) dispatch(protocol uint16, b []byte, ifIndex int, handler func(Packet)) {
+	defer func() {
+		if r := recover(); r != nil {
+			c.cfg.Logger.Error("capture: recovered panic handling packet", "panic", r)
+		}
+	}()
+	pkt, err := c.parseByProto(protocol, b)
+	if err != nil {
+		return
+	}
+	pkt.IfIndex = ifIndex
+	handler(pkt)
 }
 
 func (c *Capture) parseByProto(protocol uint16, b []byte) (Packet, error) {

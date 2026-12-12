@@ -1,6 +1,7 @@
 package client
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -20,19 +21,19 @@ type ProfileFile struct {
 
 // Profile describes how to knock a remote host.
 type Profile struct {
-	Name         string   `toml:"name"`
-	Host         string   `toml:"host"`
-	Protocol     string   `toml:"protocol"`
-	Period       string   `toml:"period"`
-	Skew         int      `toml:"skew"`
-	Length       int      `toml:"length"`
-	PortRange    string   `toml:"port_range"`
-	ExcludePorts []uint16 `toml:"exclude_ports"`
-	Payload      string   `toml:"payload"`
-	SecretFile   string   `toml:"secret_file"`
-	SecretKeyring bool    `toml:"secret_keyring"`
-	Secret       string   `toml:"secret"` // discouraged
-	Delay        string   `toml:"delay"`  // inter-knock delay
+	Name          string   `toml:"name"`
+	Host          string   `toml:"host"`
+	Protocol      string   `toml:"protocol"`
+	Period        string   `toml:"period"`
+	Skew          int      `toml:"skew"`
+	Length        int      `toml:"length"`
+	PortRange     string   `toml:"port_range"`
+	ExcludePorts  []uint16 `toml:"exclude_ports"`
+	Payload       string   `toml:"payload"`
+	SecretFile    string   `toml:"secret_file"`
+	SecretKeyring bool     `toml:"secret_keyring"`
+	Secret        string   `toml:"secret"` // discouraged
+	Delay         string   `toml:"delay"`  // inter-knock delay
 }
 
 // ConfigPath returns the default client config path.
@@ -51,7 +52,10 @@ func LoadProfiles(path string) (*ProfileFile, error) {
 		return nil, err
 	}
 	var f ProfileFile
-	if err := toml.Unmarshal(raw, &f); err != nil {
+	// Strict: reject unknown keys so typos don't silently drop settings.
+	dec := toml.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&f); err != nil {
 		return nil, err
 	}
 	return &f, nil

@@ -124,7 +124,7 @@ func TestTrackerCIDRDeny(t *testing.T) {
 		Sequences: []config.LoadedSequence{{
 			Name: "ssh", Params: params, SequenceTimeout: 10 * time.Second,
 			AllowTTL: 60 * time.Second, SetV4: "knock4",
-			DenyFrom:     []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")},
+			DenyFrom:    []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")},
 			Credentials: []config.LoadedCredential{{Name: "laptop", Secret: secret}},
 		}},
 	}
@@ -144,6 +144,49 @@ func TestTrackerCIDRDeny(t *testing.T) {
 	}
 	if !rejected {
 		t.Fatal("expected cidr reject")
+	}
+}
+
+func TestTrackerSignedPayloadExactLength(t *testing.T) {
+	secret := testSecret(t)
+	params := knock.DefaultParams()
+	params.Payload = knock.PayloadSigned
+	clk := &fakeClock{t: time.Unix(1_700_000_120, 0)}
+	cfg := &config.Loaded{
+		Sequences: []config.LoadedSequence{{
+			Name: "ssh", Params: params, SequenceTimeout: 10 * time.Second,
+			AllowTTL: 60 * time.Second, SetV4: "knock4",
+			Credentials: []config.LoadedCredential{{Name: "laptop", Secret: secret}},
+		}},
+	}
+	seq, _ := knock.DeriveAt(secret, params, clk.Now())
+	src := netip.MustParseAddr("192.0.2.60")
+
+	// Valid tag with trailing junk must not match.
+	trk := New(cfg, clk)
+	trk.ClearHoldoffForTest()
+	for _, k := range seq.Knocks {
+		junk := append(append([]byte(nil), k.Payload...), 0x00)
+		m, _ := trk.Handle(capture.Packet{Src: src, DstPort: k.Port, Protocol: capture.ProtocolUDP, Payload: junk})
+		if m != nil {
+			t.Fatal("tag with trailing junk should not match")
+		}
+		clk.t = clk.t.Add(50 * time.Millisecond)
+	}
+
+	// Exact tags match (also exercises the per-step valid cache).
+	trk2 := New(cfg, clk)
+	trk2.ClearHoldoffForTest()
+	var match *Match
+	for _, k := range seq.Knocks {
+		m, _ := trk2.Handle(capture.Packet{Src: src, DstPort: k.Port, Protocol: capture.ProtocolUDP, Payload: k.Payload})
+		if m != nil {
+			match = m
+		}
+		clk.t = clk.t.Add(50 * time.Millisecond)
+	}
+	if match == nil {
+		t.Fatal("expected signed match")
 	}
 }
 
