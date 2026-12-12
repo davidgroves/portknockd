@@ -1,5 +1,6 @@
 FROM gcr.io/distroless/static:nonroot
-COPY portknockd /usr/local/bin/portknockd
-COPY portknock /usr/local/bin/portknock
+ARG TARGETPLATFORM
+COPY $TARGETPLATFORM/portknockd /usr/local/bin/portknockd
+COPY $TARGETPLATFORM/portknock /usr/local/bin/portknock
 USER nonroot:nonroot
 ENTRYPOINT ["/usr/local/bin/portknockd"]

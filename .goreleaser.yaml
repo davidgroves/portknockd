@@ -37,48 +37,71 @@ builds:
       - -X github.com/davidgroves/portknockd/internal/version.Date={{.CommitDate}}
 
 archives:
-  - id: default
-    builds: [portknockd, portknock]
+  # Separate archives: portknockd is Linux-only; portknock is multi-OS.
+  # Mixing them in one archive fails GoReleaser's equal-count check.
+  - id: daemon
+    ids: [portknockd]
+    formats: [tar.gz]
+    name_template: "portknockd_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+  - id: client
+    ids: [portknock]
     formats: [tar.gz]
     format_overrides:
       - goos: windows
         formats: [zip]
-    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    name_template: "portknock_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
 
 checksum:
   name_template: checksums.txt
 
-dockers:
-  - id: amd64
-    ids: [portknockd, portknock]
-    image_templates:
-      - "ghcr.io/davidgroves/portknockd:{{ .Version }}-amd64"
+dockers_v2:
+  - ids: [portknockd, portknock]
     dockerfile: Dockerfile.goreleaser
-    goarch: amd64
-    use: buildx
-    build_flag_templates:
-      - "--platform=linux/amd64"
-  - id: arm64
-    ids: [portknockd, portknock]
-    image_templates:
-      - "ghcr.io/davidgroves/portknockd:{{ .Version }}-arm64"
-    dockerfile: Dockerfile.goreleaser
-    goarch: arm64
-    use: buildx
-    build_flag_templates:
-      - "--platform=linux/arm64"
-
-docker_manifests:
-  - name_template: "ghcr.io/davidgroves/portknockd:{{ .Version }}"
-    image_templates:
-      - "ghcr.io/davidgroves/portknockd:{{ .Version }}-amd64"
-      - "ghcr.io/davidgroves/portknockd:{{ .Version }}-arm64"
-  - name_template: "ghcr.io/davidgroves/portknockd:latest"
-    image_templates:
-      - "ghcr.io/davidgroves/portknockd:{{ .Version }}-amd64"
-      - "ghcr.io/davidgroves/portknockd:{{ .Version }}-arm64"
+    images:
+      - ghcr.io/davidgroves/portknockd
+    tags:
+      - "{{ .Version }}"
+      - latest
+    labels:
+      "org.opencontainers.image.description": "TOTP-style port-knock daemon and client"
+      "org.opencontainers.image.created": "{{ .Date }}"
+      "org.opencontainers.image.name": "{{ .ProjectName }}"
+      "org.opencontainers.image.revision": "{{ .FullCommit }}"
+      "org.opencontainers.image.version": "{{ .Version }}"
+      "org.opencontainers.image.source": "{{ .GitURL }}"
+      "org.opencontainers.image.licenses": "MIT"
 
 release:
   github:
     owner: davidgroves
     name: portknockd
+  name_template: "v{{ .Version }}"
+  draft: false
+  prerelease: auto
+  footer: |
+    ## Install
+
+    Daemon (Linux amd64):
+
+    ```bash
+    curl -fsSL -o portknockd.tar.gz \
+      https://github.com/davidgroves/portknockd/releases/download/v{{ .Version }}/portknockd_{{ .Version }}_linux_amd64.tar.gz
+    tar xzf portknockd.tar.gz
+    ```
+
+    Client (Linux amd64 — also darwin/windows):
+
+    ```bash
+    curl -fsSL -o portknock.tar.gz \
+      https://github.com/davidgroves/portknockd/releases/download/v{{ .Version }}/portknock_{{ .Version }}_linux_amd64.tar.gz
+    tar xzf portknock.tar.gz
+    ```
+
+    Container: `ghcr.io/davidgroves/portknockd:{{ .Version }}`
+
+    ## Verify
+
+    ```bash
+    curl -fsSL -O https://github.com/davidgroves/portknockd/releases/download/v{{ .Version }}/checksums.txt
+    sha256sum -c checksums.txt --ignore-missing
+    ```

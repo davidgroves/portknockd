@@ -74,10 +74,24 @@ make image          # local tag portknockd:local (distroless)
 CI (`.github/workflows/ci.yaml`) runs vet, race tests, build, and integration on push/PR.  
 Tagged releases (`v*`) use GoReleaser (`.goreleaser.yaml` + `.github/workflows/release.yaml`) to publish:
 
-- static binaries (`portknockd`: linux amd64/arm64; `portknock`: linux/darwin/windows)
-- multi-arch image to `ghcr.io/davidgroves/portknockd`
+- static binaries as separate archives (`portknockd_*` Linux amd64/arm64; `portknock_*` linux/darwin/windows)
+- multi-arch image to `ghcr.io/davidgroves/portknockd` (`{{version}}` and `latest`)
 
-`Dockerfile` is the local multi-stage build. `Dockerfile.goreleaser` is the slim image GoReleaser copies pre-built binaries into.
+`Dockerfile` is the local multi-stage build. `Dockerfile.goreleaser` is the slim image GoReleaser copies pre-built binaries into (`$TARGETPLATFORM/…` layout for `dockers_v2`).
+
+### Cut a release
+
+1. `main` green (CI + local `make test` / `make integration` as needed).
+2. Tag and push (creates the GitHub Release + GHCR image via Actions):
+
+```bash
+git tag -a v0.1.0 -m "v0.1.0"
+git push origin v0.1.0
+```
+
+3. Watch `.github/workflows/release.yaml`; confirm assets and `ghcr.io/davidgroves/portknockd:0.1.0`.
+
+Dry-run without publishing: `go run github.com/goreleaser/goreleaser/v2@latest release --snapshot --clean --skip=publish`.
 
 ## Useful config knobs for tests
 
