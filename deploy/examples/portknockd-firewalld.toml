@@ -1,0 +1,69 @@
+# Daemon config using the firewalld backend.
+# Create ipsets + rich rules first: deploy/firewalld/setup.md
+#
+# Entries are expired by the daemon (firewalld ipsets do not give
+# the same per-element timeouts as nftables).
+#
+# Secrets stay in separate files (mode 0600), never inline in this file.
+
+# --- Packet capture ---------------------------------------------------------
+[capture]
+# Network interfaces to observe. Empty list = all interfaces.
+interfaces = []
+
+# IP versions to watch. Valid values: "ipv4", "ipv6".
+address_families = ["ipv4", "ipv6"]
+
+# --- Firewall backend -------------------------------------------------------
+[firewall]
+# Adds/removes source IPs in firewalld-managed ipsets over D-Bus.
+# Create the ipsets and rich rules yourself; the daemon only mutates set members.
+backend = "firewalld"
+
+# --- Knock sequences --------------------------------------------------------
+[[sequence]]
+# Unique name for this sequence (used in logs and credential keys).
+name = "ssh"
+
+# Knock transport. "udp" = datagrams; "tcp" = SYN packets only.
+protocol = "udp"
+
+# Duration of each TOTP-style time step. Must match the client.
+period = "30s"
+
+# Accept current step ± this many neighbors (clock skew).
+skew = 1
+
+# Number of ports in the knock sequence. Must match the client.
+length = 4
+
+# Inclusive port range for derived ports. Must match the client.
+port_range = "1024-32767"
+
+# Ports never chosen when deriving the sequence. Empty = none.
+# exclude_ports = []
+
+# UDP payload mode: "none" or "signed". Ignored for TCP. Must match client.
+payload = "none"
+
+# Max wall time to complete the full ordered knock sequence.
+sequence_timeout = "10s"
+
+# How long the source IP remains allowed. The daemon schedules removal
+# after this TTL because firewalld ipset entries lack nft-style timeouts.
+allow_ttl = "60s"
+
+# Optional CIDR allow-list / deny-list. Empty allow_from = any source.
+# allow_from = []
+# deny_from = []
+
+# firewalld ipset names (created by the admin). At least one required.
+set_v4 = "knock_ssh4"
+set_v6 = "knock_ssh6"
+
+  [[sequence.credential]]
+  # Credential name (unique within this sequence).
+  name = "laptop"
+
+  # File holding the base32 shared secret from `portknock keygen`.
+  secret_file = "/etc/portknockd/secrets/laptop"

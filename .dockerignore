@@ -1,0 +1,8 @@
+bin/
+dist/
+scripts/e2e/.images/
+scripts/e2e/.state/
+scripts/e2e/state/
+.git/
+*.md
+.github/

@@ -1,0 +1,110 @@
+# Example daemon config (nftables backend — recommended).
+# Copy to /etc/portknockd/portknockd.toml and adjust.
+# Pair with deploy/nftables/knock.nft (sets knock_ssh4 / knock_ssh6).
+#
+# Secrets stay in separate files (mode 0600), never inline in this file.
+
+# --- Packet capture ---------------------------------------------------------
+[capture]
+# Network interfaces to observe. Empty list = all interfaces.
+# Example: ["eth0", "ens3"]
+interfaces = []
+
+# IP versions to watch. Valid values: "ipv4", "ipv6".
+# Default if omitted: both.
+address_families = ["ipv4", "ipv6"]
+
+# --- Firewall backend -------------------------------------------------------
+[firewall]
+# How the daemon inserts the knocker's source IP into a set you own.
+# Valid values: "nftables" | "ipset" | "firewalld" | "exec"
+backend = "nftables"
+
+[firewall.nftables]
+# nftables address family of the table that holds the sets.
+# Usually "inet" (covers IPv4 and IPv6 in one table).
+family = "inet"
+
+# Name of the existing nftables table that contains the knock sets.
+# The daemon never creates tables or allow rules; it only adds set elements.
+table = "filter"
+
+# --- Optional HTTP (metrics / health) ---------------------------------------
+# Disabled unless [http] is present. Prefer loopback only.
+# [http]
+# # Listen address for /metrics and /healthz.
+# listen = "127.0.0.1:9100"
+
+# --- Knock sequences --------------------------------------------------------
+# Each [[sequence]] is an independent knock path with its own secret(s) and sets.
+
+[[sequence]]
+# Unique name for this sequence (used in logs and credential keys).
+name = "ssh"
+
+# Knock transport. "udp" = datagrams; "tcp" = SYN packets only.
+# Must match the client profile.
+protocol = "udp"
+
+# How long each time step lasts. Shared secret + wall clock derive ports
+# for the current step. Must match the client.
+period = "30s"
+
+# Accept knocks from the current step ± this many neighboring steps
+# (clock skew tolerance). 1 means current, previous, and next step.
+skew = 1
+
+# Number of ports in the knock sequence. Must match the client.
+length = 4
+
+# Inclusive port range used when deriving the sequence. Must match the client.
+port_range = "1024-32767"
+
+# Ports never chosen in a derived sequence (e.g. noisy services).
+# Empty = no exclusions. Must match the client if set.
+exclude_ports = []
+
+# UDP payload mode: "none" (port-only) or "signed" (truncated HMAC in payload
+# so sniffed ports alone are not enough). Ignored for TCP. Must match client.
+payload = "none"
+
+# Maximum wall time for a client to finish all knocks in order.
+# Incomplete sequences are abandoned after this.
+sequence_timeout = "10s"
+
+# How long the knocker's source IP remains in the firewall set after a
+# successful sequence. nftables/ipset apply this as a set-element timeout;
+# firewalld/exec backends expire via the daemon.
+allow_ttl = "60s"
+
+# Optional CIDR allow-list. Empty = any source may knock.
+# Non-empty = only listed prefixes (or host addresses) are accepted.
+# Example: ["203.0.113.0/24", "2001:db8::/32"]
+allow_from = []
+
+# Optional CIDR deny-list. Matching sources are ignored even if allow_from
+# would permit them. Example: ["10.0.0.0/8"]
+deny_from = []
+
+# Admin-declared IPv4 set name to receive the knocker's source address.
+# Omit (or leave empty) if this sequence is IPv6-only. At least one of
+# set_v4 / set_v6 is required.
+set_v4 = "knock_ssh4"
+
+# Admin-declared IPv6 set name. Omit if IPv4-only.
+set_v6 = "knock_ssh6"
+
+  # Named shared secrets for this sequence. Multiple credentials can open
+  # the same sets (e.g. laptop and phone). Each has its own single-use state.
+  [[sequence.credential]]
+  # Credential name (unique within this sequence; appears in logs).
+  name = "laptop"
+
+  # Path to a file containing the base32 shared secret (from `portknock keygen`).
+  # Prefer secret_file over an inline `secret` field (tests only).
+  secret_file = "/etc/portknockd/secrets/laptop"
+
+  # Additional devices share the same sequence / sets:
+  # [[sequence.credential]]
+  # name = "phone"
+  # secret_file = "/etc/portknockd/secrets/phone"

@@ -1,0 +1,43 @@
+# Two small Debian "VM" nodes for end-to-end testing.
+# Uses a dedicated bridge network; both nodes get NET_ADMIN/NET_RAW.
+services:
+  server:
+    image: debian:trixie-slim
+    container_name: pk-server
+    hostname: pk-server
+    privileged: true
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    networks:
+      portknockd-e2e:
+        ipv4_address: 192.168.200.10
+    volumes:
+      - ../../bin:/opt/portknockd/bin:ro
+      - ./state:/opt/portknockd/state
+    command: ["sleep", "infinity"]
+
+  client:
+    image: debian:trixie-slim
+    container_name: pk-client
+    hostname: pk-client
+    privileged: true
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    networks:
+      portknockd-e2e:
+        ipv4_address: 192.168.200.20
+    volumes:
+      - ../../bin:/opt/portknockd/bin:ro
+      - ./state:/opt/portknockd/state
+    command: ["sleep", "infinity"]
+
+networks:
+  portknockd-e2e:
+    name: portknockd-e2e
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 192.168.200.0/24
+          gateway: 192.168.200.1

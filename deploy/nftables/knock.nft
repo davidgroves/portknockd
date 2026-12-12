@@ -1,0 +1,29 @@
+#!/usr/sbin/nft -f
+# Admin-owned ruleset. portknockd only adds source IPs to knock_ssh4/knock_ssh6.
+
+flush ruleset
+
+table inet filter {
+  set knock_ssh4 {
+    type ipv4_addr
+    flags timeout
+  }
+
+  set knock_ssh6 {
+    type ipv6_addr
+    flags timeout
+  }
+
+  chain input {
+    type filter hook input priority filter; policy drop;
+
+    ct state established,related accept
+    iif "lo" accept
+    ip protocol icmp accept
+    ip6 nexthdr icmpv6 accept
+
+    # SSH only for IPs that successfully knocked.
+    tcp dport 22 ip saddr @knock_ssh4 accept
+    tcp dport 22 ip6 saddr @knock_ssh6 accept
+  }
+}

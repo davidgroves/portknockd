@@ -1,0 +1,27 @@
+[Unit]
+Description=portknockd TOTP port-knock daemon
+Documentation=https://github.com/davidgroves/portknockd
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/portknockd --config /etc/portknockd/portknockd.toml
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=2
+
+# Least privilege: only packet capture + firewall admin.
+CapabilityBoundingSet=CAP_NET_RAW CAP_NET_ADMIN
+AmbientCapabilities=CAP_NET_RAW CAP_NET_ADMIN
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ReadWritePaths=
+ReadOnlyPaths=/etc/portknockd
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,84 @@
+version: 2
+
+project_name: portknockd
+
+before:
+  hooks:
+    - go mod tidy
+
+builds:
+  - id: portknockd
+    main: ./cmd/portknockd
+    binary: portknockd
+    env: [CGO_ENABLED=0]
+    goos: [linux]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    mod_timestamp: "{{ .CommitTimestamp }}"
+    ldflags:
+      - -s -w
+      # {{.Version}} is the git tag without a leading v (e.g. tag v1.2.3 -> 1.2.3).
+      - -X github.com/davidgroves/portknockd/internal/version.Version={{.Version}}
+      - -X github.com/davidgroves/portknockd/internal/version.Commit={{.ShortCommit}}
+      - -X github.com/davidgroves/portknockd/internal/version.Date={{.CommitDate}}
+
+  - id: portknock
+    main: ./cmd/portknock
+    binary: portknock
+    env: [CGO_ENABLED=0]
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    mod_timestamp: "{{ .CommitTimestamp }}"
+    ldflags:
+      - -s -w
+      - -X github.com/davidgroves/portknockd/internal/version.Version={{.Version}}
+      - -X github.com/davidgroves/portknockd/internal/version.Commit={{.ShortCommit}}
+      - -X github.com/davidgroves/portknockd/internal/version.Date={{.CommitDate}}
+
+archives:
+  - id: default
+    builds: [portknockd, portknock]
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+
+checksum:
+  name_template: checksums.txt
+
+dockers:
+  - id: amd64
+    ids: [portknockd, portknock]
+    image_templates:
+      - "ghcr.io/davidgroves/portknockd:{{ .Version }}-amd64"
+    dockerfile: Dockerfile.goreleaser
+    goarch: amd64
+    use: buildx
+    build_flag_templates:
+      - "--platform=linux/amd64"
+  - id: arm64
+    ids: [portknockd, portknock]
+    image_templates:
+      - "ghcr.io/davidgroves/portknockd:{{ .Version }}-arm64"
+    dockerfile: Dockerfile.goreleaser
+    goarch: arm64
+    use: buildx
+    build_flag_templates:
+      - "--platform=linux/arm64"
+
+docker_manifests:
+  - name_template: "ghcr.io/davidgroves/portknockd:{{ .Version }}"
+    image_templates:
+      - "ghcr.io/davidgroves/portknockd:{{ .Version }}-amd64"
+      - "ghcr.io/davidgroves/portknockd:{{ .Version }}-arm64"
+  - name_template: "ghcr.io/davidgroves/portknockd:latest"
+    image_templates:
+      - "ghcr.io/davidgroves/portknockd:{{ .Version }}-amd64"
+      - "ghcr.io/davidgroves/portknockd:{{ .Version }}-arm64"
+
+release:
+  github:
+    owner: davidgroves
+    name: portknockd

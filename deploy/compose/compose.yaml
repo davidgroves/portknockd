@@ -1,0 +1,16 @@
+services:
+  portknockd:
+    image: ghcr.io/davidgroves/portknockd:latest
+    network_mode: host
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_RAW
+      - NET_ADMIN
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /etc/portknockd:/etc/portknockd:ro
+    restart: unless-stopped
+    command: ["--config", "/etc/portknockd/portknockd.toml"]

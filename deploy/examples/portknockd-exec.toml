@@ -1,0 +1,80 @@
+# Daemon config using the exec backend.
+# open/close are argv templates; placeholders: {set} {ip} {ttl}
+# close is optional; when set, the daemon runs it after allow_ttl.
+#
+# Secrets stay in separate files (mode 0600), never inline in this file.
+
+# --- Packet capture ---------------------------------------------------------
+[capture]
+# Network interfaces to observe. Empty list = all interfaces.
+interfaces = []
+
+# IP versions to watch. Valid values: "ipv4", "ipv6".
+address_families = ["ipv4", "ipv6"]
+
+# --- Firewall backend -------------------------------------------------------
+[firewall]
+# Runs external commands instead of talking to nft/ipset/firewalld directly.
+# Useful for custom firewall tooling. Required: open. Optional: close.
+backend = "exec"
+
+[firewall.exec]
+# Command run on a successful knock. argv list; first element is the binary.
+# Placeholders substituted before exec:
+#   {set} — sequence set name (set_v4 or set_v6 for that address family)
+#   {ip}  — knocker source IP
+#   {ttl} — allow_ttl in whole seconds
+open = ["/usr/sbin/ipset", "add", "{set}", "{ip}", "timeout", "{ttl}", "-exist"]
+
+# Command run when the allow expires (or on explicit revoke). Optional.
+# Same placeholders as open ({ttl} is typically unused on close).
+close = ["/usr/sbin/ipset", "del", "{set}", "{ip}", "-exist"]
+
+# --- Knock sequences --------------------------------------------------------
+[[sequence]]
+# Unique name for this sequence (used in logs and credential keys).
+name = "ssh"
+
+# Knock transport. "udp" = datagrams; "tcp" = SYN packets only.
+protocol = "udp"
+
+# Duration of each TOTP-style time step. Must match the client.
+period = "30s"
+
+# Accept current step ± this many neighbors (clock skew).
+skew = 1
+
+# Number of ports in the knock sequence. Must match the client.
+length = 4
+
+# Inclusive port range for derived ports. Must match the client.
+port_range = "1024-32767"
+
+# Ports never chosen when deriving the sequence. Empty = none.
+# exclude_ports = []
+
+# UDP payload mode: "none" or "signed". Ignored for TCP. Must match client.
+payload = "none"
+
+# Max wall time to complete the full ordered knock sequence.
+sequence_timeout = "10s"
+
+# How long before the daemon runs the close command (if configured).
+# Also passed to open as {ttl} when your script needs a timeout value.
+allow_ttl = "60s"
+
+# Optional CIDR allow-list / deny-list. Empty allow_from = any source.
+# allow_from = []
+# deny_from = []
+
+# Logical set names passed to open/close as {set}. At least one required.
+# They need not be real ipset names if your scripts interpret them differently.
+set_v4 = "knock_ssh4"
+set_v6 = "knock_ssh6"
+
+  [[sequence.credential]]
+  # Credential name (unique within this sequence).
+  name = "laptop"
+
+  # File holding the base32 shared secret from `portknock keygen`.
+  secret_file = "/etc/portknockd/secrets/laptop"

@@ -1,0 +1,11 @@
+/bin/
+/dist/
+*.test
+*.out
+.idea/
+.vscode/
+*.swp
+.DS_Store
+scripts/e2e/.images/
+scripts/e2e/.state/
+scripts/e2e/state/

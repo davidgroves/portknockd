@@ -1,0 +1,95 @@
+# Example client profiles.
+# Default path: ~/.config/portknock/config.toml
+#   (macOS/Windows: under the OS user config directory)
+#
+# Sequence-related fields must match the daemon [[sequence]] for that host.
+# After keygen with secret_keyring = true:
+#   portknock secret set <profile>
+
+[[profile]]
+# Profile name used by `portknock knock <name>` / `show <name>` / `secret set`.
+name = "myserver"
+
+# Hostname or IP the knocks are sent to.
+host = "server.example.com"
+
+# Knock transport. Must match the daemon sequence: "udp" or "tcp".
+protocol = "udp"
+
+# TOTP-style step duration. Must match the daemon sequence period.
+period = "30s"
+
+# Optional: clock skew in steps (defaults match knock.DefaultParams if omitted).
+# skew = 1
+
+# Number of ports in the sequence. Must match the daemon.
+length = 4
+
+# Inclusive derived-port range. Must match the daemon.
+port_range = "1024-32767"
+
+# Ports the daemon excludes must be listed here too if used.
+# exclude_ports = []
+
+# UDP payload mode. Must match the daemon: "none" or "signed".
+# For TCP, use "none".
+payload = "none"
+
+# Load the shared secret from the OS keyring (service "portknockd",
+# account = profile name). Set with: portknock secret set myserver
+secret_keyring = true
+
+# Pause between consecutive knock packets (helps slow/lossy paths).
+delay = "100ms"
+
+# ---------------------------------------------------------------------------
+# Same host, secret from a file instead of the OS keyring:
+# [[profile]]
+# # Profile name for CLI commands.
+# name = "myserver-file"
+# # Target host for knocks.
+# host = "server.example.com"
+# # Must match daemon protocol.
+# protocol = "udp"
+# # Must match daemon period.
+# period = "30s"
+# # Must match daemon length.
+# length = 4
+# # Must match daemon port_range.
+# port_range = "1024-32767"
+# # Must match daemon payload.
+# payload = "none"
+# # Path to a file containing the base32 secret (alternative to keyring).
+# # Do not set secret_keyring when using secret_file.
+# secret_file = "/home/you/.config/portknock/secrets/myserver"
+# # Inter-knock pause.
+# delay = "100ms"
+
+# ---------------------------------------------------------------------------
+# Signed UDP payload (must match daemon payload = "signed"):
+# [[profile]]
+# name = "myserver-signed"
+# host = "server.example.com"
+# protocol = "udp"
+# period = "30s"
+# length = 4
+# port_range = "1024-32767"
+# # Client attaches a truncated HMAC on each UDP knock.
+# payload = "signed"
+# secret_keyring = true
+# delay = "100ms"
+
+# ---------------------------------------------------------------------------
+# TCP SYN knocks (must match a daemon sequence with protocol = "tcp"):
+# [[profile]]
+# name = "myserver-tcp"
+# host = "server.example.com"
+# # Sends TCP SYNs instead of UDP datagrams (no root required).
+# protocol = "tcp"
+# period = "30s"
+# length = 3
+# port_range = "10000-20000"
+# # TCP has no knock payload.
+# payload = "none"
+# secret_keyring = true
+# delay = "100ms"

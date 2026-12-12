@@ -1,0 +1,66 @@
+# Daemon config using the ipset backend (iptables / ip6tables).
+# Create the sets first: deploy/ipset/setup.sh
+#
+# Secrets stay in separate files (mode 0600), never inline in this file.
+
+# --- Packet capture ---------------------------------------------------------
+[capture]
+# Network interfaces to observe. Empty list = all interfaces.
+interfaces = []
+
+# IP versions to watch. Valid values: "ipv4", "ipv6".
+address_families = ["ipv4", "ipv6"]
+
+# --- Firewall backend -------------------------------------------------------
+[firewall]
+# Inserts the knocker's source IP into an existing ipset.
+# You must create the sets and wire them into iptables/ip6tables yourself.
+backend = "ipset"
+
+# --- Knock sequences --------------------------------------------------------
+[[sequence]]
+# Unique name for this sequence (used in logs and credential keys).
+name = "ssh"
+
+# Knock transport. "udp" = datagrams; "tcp" = SYN packets only.
+protocol = "udp"
+
+# Duration of each TOTP-style time step. Must match the client.
+period = "30s"
+
+# Accept current step ± this many neighbors (clock skew). Must match intent
+# on the client (client skew is for show/knock window; daemon enforces).
+skew = 1
+
+# Number of ports in the knock sequence. Must match the client.
+length = 4
+
+# Inclusive port range for derived ports. Must match the client.
+port_range = "1024-32767"
+
+# Ports never chosen when deriving the sequence. Empty = none.
+# exclude_ports = []
+
+# UDP payload mode: "none" or "signed". Ignored for TCP. Must match client.
+payload = "none"
+
+# Max wall time to complete the full ordered knock sequence.
+sequence_timeout = "10s"
+
+# How long the source IP stays in the ipset (passed as the set element timeout).
+allow_ttl = "60s"
+
+# Optional CIDR allow-list / deny-list. Empty allow_from = any source.
+# allow_from = []
+# deny_from = []
+
+# Existing ipset names (created by the admin). At least one required.
+set_v4 = "knock_ssh4"
+set_v6 = "knock_ssh6"
+
+  [[sequence.credential]]
+  # Credential name (unique within this sequence).
+  name = "laptop"
+
+  # File holding the base32 shared secret from `portknock keygen`.
+  secret_file = "/etc/portknockd/secrets/laptop"

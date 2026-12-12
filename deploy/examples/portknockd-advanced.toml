@@ -1,0 +1,126 @@
+# Advanced daemon example: interface pin, signed UDP + TCP sequences,
+# CIDR allow/deny, multiple credentials, loopback metrics.
+# Requires matching firewall sets for each sequence (admin-owned).
+#
+# Secrets stay in separate files (mode 0600), never inline in this file.
+
+# --- Packet capture ---------------------------------------------------------
+[capture]
+# Restrict observation to listed interfaces (not all NICs).
+interfaces = ["eth0"]
+
+# IP versions to watch. Valid values: "ipv4", "ipv6".
+address_families = ["ipv4", "ipv6"]
+
+# --- Firewall backend -------------------------------------------------------
+[firewall]
+# How the daemon inserts the knocker's source IP into a set you own.
+backend = "nftables"
+
+[firewall.nftables]
+# nftables family of the table that holds the sets ("inet" is typical).
+family = "inet"
+
+# Existing table name; daemon only adds set elements, never creates rules.
+table = "filter"
+
+# --- Optional HTTP (metrics / health) ---------------------------------------
+[http]
+# Bind address for Prometheus /metrics and /healthz. Prefer loopback.
+listen = "127.0.0.1:9100"
+
+# --- Sequences --------------------------------------------------------------
+
+# Signed UDP knocks: payload carries a truncated HMAC so port-only
+# tools cannot replay a sniffed sequence without the secret.
+[[sequence]]
+# Unique name for this sequence (used in logs and credential keys).
+name = "ssh"
+
+# Knock transport for this sequence.
+protocol = "udp"
+
+# Duration of each TOTP-style time step. Must match client profiles.
+period = "30s"
+
+# Accept current step ± this many neighbors (clock skew).
+skew = 1
+
+# Number of ports in the knock sequence.
+length = 4
+
+# Inclusive port range for derived ports.
+port_range = "1024-32767"
+
+# Skip these ports when deriving (e.g. mDNS). Must match the client.
+exclude_ports = [5353]
+
+# Require a signed UDP payload on each knock ("signed" | "none").
+payload = "signed"
+
+# Max wall time to finish the ordered sequence.
+sequence_timeout = "10s"
+
+# How long the source IP stays in the firewall set after success.
+allow_ttl = "120s"
+
+# Only accept knocks from these prefixes (or bare host addresses).
+allow_from = ["203.0.113.0/24", "2001:db8::/32"]
+
+# Always reject these sources (checked after allow_from).
+deny_from = []
+
+# Admin-declared set names for this sequence.
+set_v4 = "knock_ssh4"
+set_v6 = "knock_ssh6"
+
+  # Multiple credentials: each device has its own secret and single-use state,
+  # but a successful knock from any of them populates the same sets.
+  [[sequence.credential]]
+  # Credential name (unique within this sequence).
+  name = "laptop"
+
+  # Path to the base32 secret file for this device.
+  secret_file = "/etc/portknockd/secrets/laptop"
+
+  [[sequence.credential]]
+  name = "phone"
+  secret_file = "/etc/portknockd/secrets/phone"
+
+# Separate TCP SYN sequence (no payload; unprivileged clients can send SYNs).
+[[sequence]]
+# Second independent sequence (different sets / secret).
+name = "wireguard"
+
+# TCP SYN knocks instead of UDP datagrams.
+protocol = "tcp"
+
+# Time step duration. Must match the matching client profile.
+period = "30s"
+
+# Clock skew window in steps.
+skew = 1
+
+# Shorter sequence than the SSH example.
+length = 3
+
+# Different port band than the UDP sequence.
+port_range = "10000-20000"
+
+# TCP has no application payload; keep "none".
+payload = "none"
+
+# Slightly tighter completion window.
+sequence_timeout = "8s"
+
+# Longer allow window (e.g. VPN reconnect grace).
+allow_ttl = "300s"
+
+# Sets that your nftables rules use to permit WireGuard (or similar).
+set_v4 = "knock_wg4"
+set_v6 = "knock_wg6"
+
+  [[sequence.credential]]
+  name = "laptop"
+  # Separate secret file from the SSH sequence above.
+  secret_file = "/etc/portknockd/secrets/wg-laptop"
